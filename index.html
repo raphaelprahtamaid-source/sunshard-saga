@@ -71,6 +71,12 @@ html,body{height:100%;margin:0;overflow:hidden;background:var(--night);color:var
 .btn{font-family:var(--display);font-weight:700;letter-spacing:.12em;font-size:16px;color:var(--night);background:linear-gradient(180deg,#ffe08a,var(--gold));border:0;border-radius:8px;padding:12px 28px;cursor:pointer;box-shadow:0 4px 0 #9c6a16,0 8px 24px rgba(242,193,78,.3)}
 .btn:hover{filter:brightness(1.08)}.btn:active{transform:translateY(2px);box-shadow:0 2px 0 #9c6a16}
 .btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--gold-soft);box-shadow:none}
+.loadrow{display:flex;gap:8px;width:min(100%,420px)}
+.loadrow input{flex:1;min-width:0;height:46px;border-radius:8px;border:1px solid var(--gold-soft);background:var(--panel);color:var(--ink);font:700 16px/1 var(--display);letter-spacing:.06em;padding:0 12px;text-transform:uppercase}
+.loadrow .btn{padding:10px 16px}
+.saveerr{color:#ff9a8a;min-height:1.3em;margin:0;font-size:14px}
+.savecode{font-family:var(--display);font-weight:700;font-size:clamp(18px,4.5vw,26px);letter-spacing:.08em;color:var(--gold);background:var(--panel);border:1px dashed var(--gold);border-radius:10px;padding:12px 16px;word-break:break-all;user-select:text;-webkit-user-select:text;max-width:100%}
+#savechip{pointer-events:auto;cursor:pointer;color:var(--ink);font-size:14px}
 .btn:focus-visible,.cmd:focus-visible{outline:2px solid #fff;outline-offset:3px}
 .ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:4px 18px;font-size:14px;color:var(--ink-dim);text-align:left;width:100%}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;width:100%}
@@ -182,6 +188,7 @@ body{-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
   <div id="inv">
     <div class="chip"><span class="gem"></span><span id="shardt">0 / 9</span></div>
     <div class="chip"><span class="flask"></span><span id="pott">1</span></div>
+    <button class="chip" id="savechip" type="button">Save</button>
   </div>
   <div id="prompt" hidden></div>
   <div id="keys"><kbd>WASD</kbd> move · <kbd>Space</kbd> jump ×2 · <kbd>J</kbd>/click strike · <kbd>K</kbd>/right-click throw glaive · <kbd>L</kbd> fire · <kbd>E</kbd> talk · <kbd>H</kbd> potion · drag or <kbd>← →</kbd> camera</div>
@@ -225,7 +232,10 @@ body{-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
     <div class="eyebrow">A tale of the Sundered Sky</div>
     <h1>Sunshard Saga</h1>
     <p class="lede">The Sun Crystal has shattered and the sky has gone dark. Your brother Cael climbed the Hollow Spire last night and never came back. Gather the fallen Sunshards, cross the Ember Ruins, and face the Hollow King.</p>
+    <button class="btn" id="contbtn" hidden>Continue</button>
     <button class="btn" id="startbtn">Begin the journey</button>
+    <div class="loadrow"><input id="codein" placeholder="Save code: SS-…" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Save code"><button class="btn ghost" id="codego">Load</button></div>
+    <p class="saveerr" id="codeerr"></p>
     <div class="ctl" id="ctlhelp">
       <div><kbd>WASD</kbd> move</div><div><kbd>Space</kbd> jump, again to double jump</div>
       <div><kbd>J</kbd> or click: glaive strike</div><div><kbd>K</kbd> or right-click: throw glaive</div>
@@ -233,6 +243,17 @@ body{-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
       <div>Drag or <kbd>← →</kbd> to turn camera</div><div>Battle menu: <kbd>↑ ↓</kbd> + <kbd>Enter</kbd></div>
     </div>
     <p id="touchhelp" hidden>Left thumb moves. Drag the right side of the screen to look around. Tap the glowing prompt to talk, and tap the text box to continue the story. Best played in landscape.</p>
+  </div>
+</div>
+
+<div class="screen" id="savescr" hidden>
+  <div class="inner">
+    <div class="eyebrow">Your journey so far</div>
+    <h1 style="font-size:clamp(34px,7vw,60px)">Save code</h1>
+    <p class="lede">Write this down or copy it. Enter it on the title screen of any phone or computer to carry on. You'll start at the last campfire you lit.</p>
+    <div class="savecode" id="codeout"></div>
+    <button class="btn" id="copycode">Copy code</button>
+    <button class="btn ghost" id="closesave">Back to the adventure</button>
   </div>
 </div>
 
@@ -862,8 +883,8 @@ function startGame() {
   try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { AC = null; }
   if (touchMode) { try { const r = document.documentElement.requestFullscreen && document.documentElement.requestFullscreen(); if (r && r.catch) r.catch(() => {}); } catch (_) {} }
   $('title').hidden = true; $('hud').hidden = false; G.state = 'play';
-  zoneCard('Meadow of Wisps', 'The village isle');
-  setTimeout(intro, 900);
+  if (!G.flags.metElder) { zoneCard('Meadow of Wisps', 'The village isle'); setTimeout(intro, 900); }
+  else toast('Welcome back, Rowan. Your journey continues.', 3);
 }
 $('startbtn').addEventListener('click', startGame);
 
@@ -1482,6 +1503,64 @@ function frame(dt, t) {
   renderer.render(scene, camera);
 }
 requestAnimationFrame(loop);
+/* ================= SAVE CODES ================= */
+// Progress before the final battle: level, XP, shards, story flags, potions, Fire, last campfire, play time.
+const SAVE_KEY = 'sunshardSave_v1', SFLAGS = ['metElder', 'pellTalk', 'pellDone', 'pellThanks', 'gate1', 'gate2'];
+const B36 = n => n.toString(36).toUpperCase();
+function chk(str) { let h = 7; for (const c of str) h = (h * 31 + c.charCodeAt(0)) % 1296; return B36(h).padStart(2, '0'); }
+function encodeSave() {
+  let sm = 0; shards.forEach((x, i) => { if (x.taken) sm |= 1 << i; });
+  let fm = 0; SFLAGS.forEach((f, i) => { if (G.flags[f]) fm |= 1 << i; });
+  const cp = Math.max(0, campfires.indexOf(G.cpFire));
+  const body = [P.lvl, P.xp, sm, fm, G.potions, G.hasFire ? 1 : 0, cp, Math.floor(G.time)].map(B36).join('.');
+  return 'SS-' + body + '-' + chk(body);
+}
+function decodeSave(code) {
+  const m = String(code).trim().toUpperCase().replace(/\s+/g, '').match(/^SS-([0-9A-Z.]+)-([0-9A-Z]{2})$/);
+  if (!m) throw "That isn't a Sunshard Saga save code.";
+  if (chk(m[1]) !== m[2]) throw 'That code has a typo. Check it and try again.';
+  const v = m[1].split('.').map(x => parseInt(x, 36));
+  const [lvl, xp, sm, fm, pot, fire, cp, time] = v;
+  if (v.length !== 8 || v.some(x => !(x >= 0)) || lvl < 1 || lvl > 99 || sm >= 1 << shards.length || fm >= 1 << SFLAGS.length || cp >= campfires.length || pot > 99 || fire > 1)
+    throw 'That code has a typo. Check it and try again.';
+  return { lvl, xp, sm, fm, pot, fire, cp, time };
+}
+function applySave(o) {
+  P.lvl = 1; P.maxHp = 60; P.maxMp = 20; P.atk = 10;
+  for (let i = 1; i < o.lvl; i++) { P.lvl++; P.maxHp += 12; P.maxMp += 4; P.atk += 3; }
+  P.xp = Math.min(o.xp, need() - 1); P.hp = P.maxHp; P.mp = P.maxMp;
+  G.potions = o.pot; G.hasFire = !!o.fire; G.time = o.time;
+  SFLAGS.forEach((f, i) => { if (o.fm >> i & 1) G.flags[f] = true; });
+  G.shards = 0; shards.forEach((x, i) => { if (o.sm >> i & 1) { x.taken = true; x.g.visible = false; G.shards++; } });
+  if (G.flags.pellDone) {
+    const ps = G.pellShard; ps.active = true; ps.g.visible = !ps.taken;
+    for (const e of enemies) if (e.tag === 'pell') { e.alive = false; e.g.visible = false; e.bar.g.visible = false; }
+  }
+  for (const g of gates) if (G.flags[g.flag]) { g.open = true; g.s.disabled = true; g.rune.visible = false; g.s.mesh.visible = false; }
+  const c = campfires[o.cp]; G.cpFire = c; setFire(c, true); G.checkpoint.copy(c.pos).add(new V3(0, 0, -1.5));
+  respawn(); P.inv = 0;
+}
+function storeSave() { if (G.flags.boss) return; try { localStorage.setItem(SAVE_KEY, encodeSave()); } catch (e) {} }
+function storedSave() { try { const c = localStorage.getItem(SAVE_KEY); return c ? decodeSave(c) : null; } catch (e) { return null; } }
+setInterval(() => { if (G.state === 'play' && !G.inBattle) storeSave(); }, 3000);
+function loadAndStart(o) { applySave(o); startGame(); }
+const saved0 = storedSave();
+if (saved0) { const cb = $('contbtn'); cb.hidden = false; cb.textContent = `Continue · LV ${saved0.lvl}`; cb.addEventListener('click', () => loadAndStart(saved0)); $('startbtn').classList.add('ghost'); $('startbtn').textContent = 'New journey'; }
+$('startbtn').addEventListener('click', () => { try { localStorage.removeItem(SAVE_KEY); } catch (e) {} }, true);
+function tryCode() { try { loadAndStart(decodeSave($('codein').value)); } catch (e) { $('codeerr').textContent = typeof e === 'string' ? e : "That code didn't work."; } }
+$('codego').addEventListener('click', tryCode);
+$('codein').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') tryCode(); });
+$('savechip').addEventListener('click', () => {
+  if (G.state !== 'play' || G.inBattle) { toast("You can save when you're not talking or fighting the boss"); return; }
+  if (G.flags.boss) { toast('The final battle has begun. Finish it first!'); return; }
+  storeSave(); G.state = 'menu'; $('codeout').textContent = encodeSave(); $('copycode').textContent = 'Copy code'; $('savescr').hidden = false; syncTouchUI();
+});
+$('copycode').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('codeout').textContent); $('copycode').textContent = 'Copied!'; }
+  catch (e) { const rg = document.createRange(); rg.selectNodeContents($('codeout')); const se = getSelection(); se.removeAllRanges(); se.addRange(rg); $('copycode').textContent = 'Selected: copy it from the menu'; }
+});
+$('closesave').addEventListener('click', () => { $('savescr').hidden = true; G.state = 'play'; syncTouchUI(); });
+
 // debug hook for testing
 let simT = 0;
 window.__G = { G, P, B, enemies, shards, gates, input, startBattle, act, choose, interact, step(n) { for (let i = 0; i < n; i++) { simT += 1 / 60; frame(1 / 60, simT); } } };
